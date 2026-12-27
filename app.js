@@ -1,9 +1,19 @@
 // UI layer. User text is only ever inserted as text nodes, never as HTML.
 (() => {
   const KEY = 'udhaar.v1';
-  const QUIET_FROM = '21:00';
-  // Automatic sending needs the server on this computer. A hosted copy (e.g. Vercel) has none.
+  const SYNC_KEY = 'udhaar.sync';
+  const PAIR_KEY = 'udhaar.key';
+  // LOCAL: opened on the computer. PAIRED: a phone that scanned the computer's code.
+  // Neither: a hosted copy (e.g. Vercel), which has no server to sync or send with.
   const LOCAL = ['localhost', '127.0.0.1', ''].includes(location.hostname);
+  const scanned = location.hash.match(/^#pair=([\w-]{20,})$/);
+  if (scanned) {
+    localStorage.setItem(PAIR_KEY, scanned[1]);
+    history.replaceState(null, '', location.pathname);
+  }
+  const pairKey = LOCAL ? '' : localStorage.getItem(PAIR_KEY) || '';
+  const PAIRED = Boolean(pairKey);
+  const SERVED = LOCAL || PAIRED;
   const $ = (s) => document.querySelector(s);
   const dlg = $('#dlg');
 
@@ -20,12 +30,72 @@
     }
   }
 
-  function save() {
+  function store() {
     if (storageBlocked) return toast('Saved data could not be read, so changes are not being stored.');
     try {
       localStorage.setItem(KEY, JSON.stringify(state));
     } catch {
       toast('Could not save. Browser storage is full or blocked.');
+    }
+  }
+
+  function save() {
+    store();
+    setTimeout(sync);
+  }
+
+  // ---- Shared ledger: the computer keeps the master copy ----
+
+  async function api(path, body) {
+    const headers = pairKey ? { Authorization: `Bearer ${pairKey}` } : {};
+    const res = await fetch(`/api/${path}`, body
+      ? { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+      : { headers });
+    const data = await res.json();
+    if (!res.ok) throw Object.assign(new Error(data.error || 'Request failed'), { status: res.status });
+    return data;
+  }
+
+  let syncing = false;
+  let version = 0;
+  async function sync() {
+    if (!SERVED || syncing || storageBlocked) return;
+    syncing = true;
+    try {
+      let saved = {};
+      try {
+        saved = JSON.parse(localStorage.getItem(SYNC_KEY)) || {};
+      } catch { /* a damaged marker only means a full re-sync */ }
+      // base is what this device and the computer last agreed on.
+      const base = L.sanitize(saved.base || { customers: [] });
+      const sent = structuredClone(state);
+      const changed = JSON.stringify(sent) !== JSON.stringify(base);
+      const res = changed && saved.id
+        ? await api('ledger/sync', { base, next: sent })
+        : await api(`ledger?v=${version}`);
+      if (res.id !== saved.id) {
+        // A different ledger: forget the old base so nothing on this device looks deleted.
+        localStorage.setItem(SYNC_KEY, JSON.stringify({ id: res.id }));
+        version = 0;
+        setTimeout(sync);
+        return;
+      }
+      version = res.version;
+      if (!res.data) return;
+      const theirs = L.sanitize(res.data);
+      // Keep anything edited here while the request was in flight.
+      const merged = L.sanitize(L.merge(changed ? sent : base, state, theirs));
+      localStorage.setItem(SYNC_KEY, JSON.stringify({ id: res.id, base: theirs }));
+      if (JSON.stringify(merged) === JSON.stringify(state)) return;
+      const shopChanged = JSON.stringify(merged.shop) !== JSON.stringify(state.shop);
+      state = merged;
+      store();
+      if (shopChanged) fillSettings();
+      render();
+    } catch (e) {
+      if (e.status !== 401) console.warn('Sync failed', e);
+    } finally {
+      syncing = false;
     }
   }
 
@@ -254,7 +324,7 @@
           action('qr', 'UPI QR', () => (bal <= 0 ? toast('Nothing is due.') : state.shop.upi ? showQr(c.id) : toast('Add your UPI ID in Settings.')))),
         el('div', { class: 'box stack' },
           el('label', {}, 'Promised to pay on', promise),
-          LOCAL ? el('label', { class: 'check' }, auto, 'Automatic messages for this customer') : null),
+          SERVED ? el('label', { class: 'check' }, auto, 'Automatic messages for this customer') : null),
         el('nav', { class: 'tabs' }, tab('entries', 'Entries'), tab('messages', `Messages (${c.msgs.length})`)),
         ...(profileTab === 'entries' ? entries() : messages())),
       el('div', { class: 'dock' },
@@ -268,22 +338,48 @@
   let waShown = '';
   const ready = () => wa.available && wa.state === 'ready';
 
-  async function api(path, body) {
-    const res = await fetch(`/api/wa/${path}`, body
-      ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
-      : undefined);
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Request failed');
-    return data;
-  }
-
   async function pollWhatsApp() {
     try {
-      wa = { available: true, ...(await api('status')) };
-    } catch {
-      wa = { available: false, state: 'off' };
+      wa = { available: true, ...(await api('wa/status')) };
+    } catch (e) {
+      wa = { available: false, state: 'off', expired: e.status === 401 };
     }
     renderWhatsApp();
+  }
+
+  // ---- Phone access (computer only) ----
+
+  let phoneShown = '';
+  async function pollPhone() {
+    let phone;
+    try {
+      phone = await api('phone');
+    } catch {
+      return;
+    }
+    const snapshot = JSON.stringify(phone);
+    if (snapshot === phoneShown) return;
+    phoneShown = snapshot;
+
+    const call = (what) => api(`phone/${what}`, {}).then(pollPhone).catch((e) => toast(e.message));
+    const note = (text) => el('p', { class: 'muted' }, text);
+    let body;
+    if (phone.state === 'ready') {
+      body = [drawQr(phone.link, 4),
+        note('Scan with your phone camera and keep it open in the browser. Anyone with this code can see the ledger and send messages, so do not share it.'),
+        btn('Turn off phone access', () => call('stop'), 'danger')];
+    } else if (phone.state === 'starting') {
+      body = [note('Creating a secure link…')];
+    } else {
+      body = [
+        phone.error ? el('p', { class: 'owes' }, phone.error) : null,
+        note('Use this ledger from your phone. This puts the app on the internet, locked with a code, until you turn it off.'),
+        btn('Turn on phone access', () => call('start')),
+      ];
+    }
+    const box = $('#accessBox');
+    box.replaceChildren(el('h3', {}, icon('phone'), ' Use on your phone'), ...body.filter(Boolean));
+    box.hidden = false;
   }
 
   function renderWhatsApp() {
@@ -300,21 +396,24 @@
       Object.assign(state.shop, { autoReceipt: true, autoRemind: true });
       save();
       fillSettings();
-      api('connect', {}).then(pollWhatsApp).catch((e) => toast(e.message));
+      api('wa/connect', {}).then(pollWhatsApp).catch((e) => toast(e.message));
     };
-    // Give a fresh connection a few seconds to settle before sending what is due.
-    if (ready()) setTimeout(autoTick, 5000);
     const note = (text) => el('p', { class: 'muted' }, text);
     let body;
-    if (!LOCAL) {
+    if (!SERVED) {
       chip.hidden = true;
       $('#autoForm').hidden = true;
-      body = [note('Reminders and receipts open in WhatsApp already written. Just tap Send. Fully automatic sending works only in the computer version.')];
+      body = [note('Reminders and receipts open in WhatsApp already written. Just tap Send. For automatic sending, turn on phone access on your computer and scan its code.')];
     } else if (!wa.available) {
-      body = [note('Automatic sending is not available. Close this page and start the app with start.cmd.')];
+      body = [note(!PAIRED ? 'Automatic sending is not available. Close this page and start the app with start.cmd.'
+        : wa.expired ? 'This code has expired. Scan the new code on your computer.'
+          : 'Your computer cannot be reached. Check that it is on and phone access is turned on.')];
     } else if (wa.state === 'ready') {
       body = [el('p', {}, `✅ Connected${wa.me ? ` as +${wa.me}` : ''}`),
-        btn('Disconnect', () => confirm('Unlink WhatsApp from this app?') && api('logout', {}).then(pollWhatsApp).catch((e) => toast(e.message)), 'danger')];
+        PAIRED ? note('Your computer sends the messages.')
+          : btn('Disconnect', () => confirm('Unlink WhatsApp from this app?') && api('wa/logout', {}).then(pollWhatsApp).catch((e) => toast(e.message)), 'danger')];
+    } else if (PAIRED) {
+      body = [note('WhatsApp is not linked. Link it in Settings on your computer.')];
     } else if (wa.state === 'qr') {
       body = [drawQr(wa.qr, 5), note('On your phone open WhatsApp → Linked devices → Link a device, then scan this code.')];
     } else if (wa.state === 'starting') {
@@ -337,10 +436,10 @@
   }
 
   // Sends through the linked WhatsApp. The customer is looked up again afterwards
-  // because another tab may have reloaded the data while we were waiting.
+  // because a sync may have replaced the data while we were waiting.
   async function sendNow(id, text, isReminder) {
     const c = find(id);
-    await api('send', { phone: c.phone, text });
+    await api('wa/send', { phone: c.phone, text });
     const fresh = find(id);
     if (!fresh) return;
     if (isReminder) fresh.remindedOn = L.dayKey();
@@ -356,8 +455,11 @@
         // Without a number, WhatsApp asks which contact to send to.
         e.currentTarget.href = L.waLink(c.phone, textarea.value);
         setTimeout(() => {
-          if (isReminder) c.remindedOn = L.dayKey();
-          logMessage(c, textarea.value, false);
+          const fresh = find(c.id);
+          if (fresh) {
+            if (isReminder) fresh.remindedOn = L.dayKey();
+            logMessage(fresh, textarea.value, false);
+          }
           dlg.close();
           render();
         });
@@ -398,39 +500,6 @@
         btn(t[0].toUpperCase() + t.slice(1), () => showReminder(id, t), t === chosen ? '' : 'alt'))),
       area, noPhone(c),
       el('div', { class: 'row' }, ...sendButtons(c, area, true).filter(Boolean)));
-  }
-
-  // ---- Automatic reminders ----
-
-  const failed = new Set(); // "day:id", so a bad number is tried once a day
-  async function runAutoReminders() {
-    const allowed = () => {
-      const time = new Date().toTimeString().slice(0, 5);
-      return !storageBlocked && ready() && state.shop.autoRemind && time >= state.shop.remindAt && time < QUIET_FROM;
-    };
-    if (!allowed()) return;
-    let sent = 0;
-    for (const { id } of L.autoDue(state.customers, state.shop)) {
-      // Settings or balances may have changed while earlier messages were sending.
-      if (!allowed()) break;
-      const c = L.autoDue(state.customers, state.shop).find((x) => x.id === id);
-      const key = `${L.dayKey()}:${id}`;
-      if (!c || failed.has(key)) continue;
-      try {
-        await sendNow(id, L.reminder(state.shop, c, L.suggestTone(c)), true);
-        sent++;
-      } catch (e) {
-        failed.add(key);
-        toast(`Reminder to ${c.name} failed: ${e.message}`);
-      }
-    }
-    if (sent) toast(`Sent ${sent} automatic reminder${sent > 1 ? 's' : ''} ✓`);
-  }
-
-  // The lock stops two open tabs from sending the same reminder.
-  function autoTick() {
-    if (!navigator.locks) return;
-    navigator.locks.request('udhaar-auto', { ifAvailable: true }, (lock) => lock && runAutoReminders());
   }
 
   async function sendReceipt(c, tx) {
@@ -673,7 +742,6 @@
     state.shop = next;
     save();
     toast('Saved');
-    autoTick();
   });
 
   $('#export').addEventListener('click', () => {
@@ -748,10 +816,17 @@
   render();
   enter();
   if (storageBlocked) toast('Saved data could not be read. Restore a backup in Settings.');
-  if (LOCAL) {
-    pollWhatsApp().then(autoTick);
+  if (SERVED) {
+    // Install instructions are for the hosted app; a tunnel link changes too often to install.
+    $('#phoneBox').hidden = true;
+    pollWhatsApp();
+    sync();
     setInterval(pollWhatsApp, 3000);
-    setInterval(autoTick, 30000);
+    setInterval(sync, 3000);
+    if (LOCAL) {
+      pollPhone();
+      setInterval(pollPhone, 3000);
+    }
   } else {
     renderWhatsApp();
   }

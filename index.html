@@ -127,7 +127,7 @@
         <label>Send reminders after <input type="time" name="remindAt" required></label>
         <label>Remind when unpaid for (days) <input type="number" name="remindAfter" min="0" max="365" required></label>
         <label>Repeat every (days) <input type="number" name="remindEvery" min="1" max="90" required></label>
-        <p class="muted">Reminders go out only while this page is open, and never after 9 PM.</p>
+        <p class="muted">Your computer sends reminders while the app is running there, and never after 9 PM.</p>
       </form>
 
       <form id="shopForm" class="box stack">
@@ -144,6 +144,8 @@
         <button>Save</button>
       </form>
 
+      <section class="box" id="accessBox" hidden></section>
+
       <section class="box" id="phoneBox">
         <h3><svg class="ico" aria-hidden="true"><use href="#i-phone"></use></svg> Phone app</h3>
         <p class="muted">Android: open in Chrome, then menu → Install app. iPhone: open in Safari, then Share → Add to Home Screen.</p>
@@ -152,7 +154,7 @@
 
       <section class="box">
         <h3><svg class="ico" aria-hidden="true"><use href="#i-piggy"></use></svg> Backup</h3>
-        <p class="muted">Your ledger stays in this browser. Download a backup often.</p>
+        <p class="muted">Keep a copy of your ledger somewhere safe. Download a backup often.</p>
         <div class="row">
           <button type="button" id="export">Download backup</button>
           <label class="button alt">Restore backup <input id="import" type="file" accept="application/json" hidden></label>

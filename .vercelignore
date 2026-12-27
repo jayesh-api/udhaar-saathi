@@ -7,6 +7,8 @@ package-lock.json
 node_modules
 .wwebjs_cache
 test.js
-server.test.js
+*.test.js
 *.md
 udhaar-backup-*.json
+ledger.js
+phone.js

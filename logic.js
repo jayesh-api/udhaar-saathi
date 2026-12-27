@@ -278,8 +278,45 @@ const L = (() => {
     };
   }
 
+  // ---- Sync between computer and phone ----
+
+  // A field I changed since the last sync wins; otherwise the other side's value is kept.
+  function mergeFields(base, mine, theirs) {
+    const out = { ...theirs };
+    for (const [k, v] of Object.entries(mine)) {
+      if (!Array.isArray(v) && v !== base?.[k]) out[k] = v;
+    }
+    return out;
+  }
+
+  function mergeList(base = [], mine = [], theirs = [], mergeItem = mergeFields) {
+    const byId = (list) => new Map(list.map((x) => [x.id, x]));
+    const b = byId(base);
+    const m = byId(mine);
+    const t = byId(theirs);
+    const out = [];
+    for (const item of theirs) {
+      if (m.has(item.id)) out.push(mergeItem(b.get(item.id), m.get(item.id), item));
+      else if (!b.has(item.id)) out.push(item); // added elsewhere; if it was in base, I deleted it
+    }
+    for (const item of mine) if (!t.has(item.id) && !b.has(item.id)) out.push(item);
+    return out;
+  }
+
+  // Three-way merge: base is what both sides last agreed on.
+  function merge(base, mine, theirs) {
+    return {
+      shop: mergeFields(base.shop, mine.shop, theirs.shop),
+      customers: mergeList(base.customers, mine.customers, theirs.customers, (b, m, t) => ({
+        ...mergeFields(b, m, t),
+        tx: mergeList(b?.tx, m.tx, t.tx),
+        msgs: mergeList(b?.msgs, m.msgs, t.msgs).sort((x, y) => Date.parse(x.date) - Date.parse(y.date)).slice(-100),
+      })),
+    };
+  }
+
   return {
-    LANGS, TONES, newId, dayKey, money, parseAmount, normalizePhone, validUpi, balance, settle, trust,
+    merge, LANGS, TONES, newId, dayKey, money, parseAmount, normalizePhone, validUpi, balance, settle, trust,
     daysBetween, brokenPromise, suggestTone, collectList, ledger, autoDue, summary, reminder, receipt, statement, waLink, upiLink,
     parseEntry, sanitize,
   };
