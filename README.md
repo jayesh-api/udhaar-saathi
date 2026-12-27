@@ -1,0 +1,70 @@
+# Udhaar Saathi
+
+Dev Café Buildathon, PS 1 (Business): Udhaar Ledger Chaos.
+
+A khata book with a profile for every customer, which sends the WhatsApp messages itself.
+
+## Run
+
+Double-click `start.cmd` and keep its window open. It installs once, starts the app and opens http://127.0.0.1:8000.
+Needs Node.js, and Google Chrome or Microsoft Edge.
+
+## Link WhatsApp
+
+1. Open Settings (⚙️) and tap **Connect WhatsApp and automate**.
+2. On the phone: WhatsApp → Linked devices → Link a device, then scan the QR.
+3. Receipts and reminders are now on. Change or switch them off under **Automatic messages**.
+
+The link uses [whatsapp-web.js](https://github.com/wwebjs/whatsapp-web.js), which is unofficial. WhatsApp can ban numbers that use it, so prefer a spare number. A real business should move to the official WhatsApp Business Cloud API.
+
+The app spaces messages a few seconds apart and stops at 100 a day. The login is saved in `%USERPROFILE%\.udhaar-saathi`; delete that folder or tap Disconnect to remove it.
+
+## Deploy to Vercel (phone app)
+
+From this folder:
+
+    npx vercel --prod
+
+Or push the folder to GitHub and import it at vercel.com with framework "Other" and no build command.
+
+On the phone, open the site, then Android: Chrome menu → Install app. iPhone: Safari → Share → Add to Home Screen.
+
+- Vercel hosts the static app only. Messages open in WhatsApp ready to send; automatic sending needs the computer version.
+- The hosted app keeps its own data. To bring over your ledger, download a backup on the computer and restore it on the phone.
+- It works offline after the first visit.
+
+## Features
+
+| Problem | Feature |
+|---|---|
+| Notebooks | A profile per customer with "You gave" / "You got" entries and running balance |
+| Slow typing | Speak or type "Ramesh 200 udhaar" (English, Hinglish, Hindi, Marathi) |
+| Forgotten payments | Automatic reminders, plus a "Collect today" list |
+| Awkward reminders | Gentle, friendly or firm message, picked automatically, in 3 languages |
+| Disputes | Automatic receipt, statement, and a message history in each profile |
+| Slow payment | UPI QR with the exact amount |
+| Bad debt | Trust score, credit limit warning, promise-to-pay dates |
+
+## Demo script (2 minutes)
+
+1. Load sample data. Open Sunita and add your own number to her profile.
+2. In Settings, connect WhatsApp and turn on receipts.
+3. On her profile tap **You gave**, enter 150, and show the receipt arriving on your phone.
+4. Show the Messages tab, then Remind and UPI QR.
+5. Turn on automatic reminders.
+
+## Limits
+
+- Reminders go out only while `start.cmd` is running and the app page is open.
+- The ledger is stored in one browser. Use Settings → Download backup.
+- "Sent" means WhatsApp accepted the message, not that it was read.
+- Voice input needs internet; the browser's speech service processes the audio.
+- Do not expose this server to the internet; it has no login.
+
+## Test
+
+    npm test
+
+The look is described in [DESIGN.md](DESIGN.md).
+
+`qrcode.js` is [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) by Kazuhiko Arase (MIT). The Kalam font in `fonts/` is under the SIL Open Font License (`fonts/LICENSE`).

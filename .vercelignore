@@ -1,0 +1,12 @@
+# Vercel hosts only the static app. These belong to the computer version.
+server.js
+wa.js
+start.cmd
+package.json
+package-lock.json
+node_modules
+.wwebjs_cache
+test.js
+server.test.js
+*.md
+udhaar-backup-*.json
