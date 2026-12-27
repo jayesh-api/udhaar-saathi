@@ -47,7 +47,7 @@ async function readJson(req, limit) {
 
 // Without getToken this is the computer's own server. With it, this is the server phones reach
 // through the tunnel: every API call needs the pairing code, and WhatsApp cannot be linked or unlinked.
-function createServer(wa, { ledger, phone, getToken } = {}) {
+function createServer(wa, { ledger, phone, getToken, appOrigin } = {}) {
   const remote = Boolean(getToken);
   return http.createServer(async (req, res) => {
     const reply = (code, data) => {
@@ -71,6 +71,21 @@ function createServer(wa, { ledger, phone, getToken } = {}) {
         return res.end(fs.readFileSync(path.join(__dirname, file)));
       }
       if (!url.startsWith('/api/')) return reply(404, { error: 'Not found' });
+
+      // Only the hosted copy of this app may call the phone server from another origin.
+      if (remote && appOrigin && req.headers.origin === appOrigin) {
+        res.setHeader('Access-Control-Allow-Origin', appOrigin);
+        res.setHeader('Vary', 'Origin');
+        if (req.method === 'OPTIONS') {
+          // Browsers ask first, without the pairing code.
+          res.writeHead(204, {
+            'Access-Control-Allow-Methods': 'GET, POST',
+            'Access-Control-Allow-Headers': 'Authorization, Content-Type',
+            'Access-Control-Max-Age': '600',
+          });
+          return res.end();
+        }
+      }
 
       if (remote) {
         const token = getToken();
@@ -131,7 +146,10 @@ if (require.main === module) {
   const home = path.join(os.homedir(), '.udhaar-saathi');
   const wa = createWhatsApp(path.join(home, 'wa-session'));
   const ledger = createLedger(path.join(home, 'ledger.json'));
-  const phone = createPhoneAccess((getToken) => createServer(wa, { ledger, getToken }), port + 1);
+  // "homepage" in package.json is the hosted app that phones open, e.g. on Vercel.
+  const appUrl = (require('./package.json').homepage || '').replace(/\/+$/, '');
+  const appOrigin = appUrl && new URL(appUrl).origin;
+  const phone = createPhoneAccess((getToken) => createServer(wa, { ledger, getToken, appOrigin }), port + 1, appUrl);
   const remind = createReminders(ledger, wa);
   const server = createServer(wa, { ledger, phone });
 

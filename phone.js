@@ -17,7 +17,11 @@ function findCloudflared() {
 }
 
 // makeServer(getToken) returns the HTTP server that the tunnel points at.
-function createPhoneAccess(makeServer, port) {
+// With appUrl, the phone opens that hosted app and it talks to this computer through the tunnel.
+function createPhoneAccess(makeServer, port, appUrl = '') {
+  const pairLink = (tunnelUrl, code) => (appUrl
+    ? `${appUrl}/#pair=${code}&pc=${new URL(tunnelUrl).host}`
+    : `${tunnelUrl}/#pair=${code}`);
   let state = 'off';
   let url = '';
   let error = '';
@@ -71,7 +75,7 @@ function createPhoneAccess(makeServer, port) {
 
   return {
     // The code sits after "#", so it is never sent to Cloudflare or written to server logs.
-    status: () => ({ state, error, link: state === 'ready' ? `${url}/#pair=${token}` : '' }),
+    status: () => ({ state, error, link: state === 'ready' ? pairLink(url, token) : '' }),
     start,
     stop: () => stop(),
   };

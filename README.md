@@ -25,6 +25,8 @@ The app spaces messages a few seconds apart and stops at 100 a day. The login is
 2. Start the app with `start.cmd` and link WhatsApp.
 3. In Settings, tap **Turn on phone access** and scan the code with your phone.
 
+The code opens the hosted app named by `homepage` in `package.json`, which then talks to your computer. Change it to your own deployment, or remove it to serve the app through the tunnel itself.
+
 The computer holds the ledger (`%USERPROFILE%\.udhaar-saathi\ledger.json`) and sends the messages, so phone and computer show the same data and reminders go out even when the phone is closed. The computer must stay on and online.
 
 Phone access uses a [Cloudflare quick tunnel](https://developers.cloudflare.com/tunnel/get-started/quick-tunnels/), meant for testing and demos. It is off until you turn it on. The pairing code changes every time, and so does the link, so scan again after turning it on. Anyone who has the code can read the ledger and send messages from your number.
@@ -39,8 +41,8 @@ Or push the folder to GitHub and import it at vercel.com with framework "Other" 
 
 On the phone, open the site, then Android: Chrome menu → Install app. iPhone: Safari → Share → Add to Home Screen.
 
-- Vercel hosts the static app only. Messages open in WhatsApp ready to send; automatic sending needs the computer version.
-- The hosted app keeps its own data. To bring over your ledger, download a backup on the computer and restore it on the phone.
+- Vercel hosts the static app only. On its own, messages open in WhatsApp ready to send; for automatic sending, pair it with your computer (above).
+- Unpaired, the hosted app keeps its own data. Paired, it shows the computer's ledger.
 - It works offline after the first visit.
 
 ## Features

@@ -6,12 +6,35 @@
   // LOCAL: opened on the computer. PAIRED: a phone that scanned the computer's code.
   // Neither: a hosted copy (e.g. Vercel), which has no server to sync or send with.
   const LOCAL = ['localhost', '127.0.0.1', ''].includes(location.hostname);
-  const scanned = location.hash.match(/^#pair=([\w-]{20,})$/);
+  // The code from the computer's QR. "pc" is the tunnel to it, used when this app is hosted elsewhere.
+  const PC_KEY = 'udhaar.pc';
+  const TUNNEL = /^[a-z0-9-]+\.trycloudflare\.com$/;
+  const scanned = location.hash.match(/^#pair=([\w-]{20,})(?:&pc=([a-z0-9.-]+))?$/);
   if (scanned) {
-    localStorage.setItem(PAIR_KEY, scanned[1]);
     history.replaceState(null, '', location.pathname);
+    const [, code, pc = ''] = scanned;
+    const trusted = !pc || (TUNNEL.test(pc) && confirm(
+      `Connect this app to your computer (${pc})?\n\nOnly continue if you just scanned the code on your own computer.`));
+    if (!LOCAL && trusted) {
+      const mine = localStorage.getItem(KEY);
+      let count = 0;
+      try {
+        count = JSON.parse(mine).customers.length;
+      } catch { /* nothing usable saved here */ }
+      // First pairing only: after that, this phone already mirrors the computer.
+      if (pc && count && !localStorage.getItem(SYNC_KEY) && !confirm(
+        `Also add the ${count} customer(s) saved on this phone to the computer?\n\nCancel shows only the computer's ledger.`)) {
+        localStorage.setItem(`${KEY}.before-pairing`, mine);
+        localStorage.removeItem(KEY);
+      }
+      localStorage.setItem(PAIR_KEY, code);
+      localStorage.setItem(PC_KEY, pc);
+    }
   }
   const pairKey = LOCAL ? '' : localStorage.getItem(PAIR_KEY) || '';
+  const savedPc = pairKey ? localStorage.getItem(PC_KEY) || '' : '';
+  const pcHost = TUNNEL.test(savedPc) ? savedPc : '';
+  const API = pcHost ? `https://${pcHost}/api/` : '/api/';
   const PAIRED = Boolean(pairKey);
   const SERVED = LOCAL || PAIRED;
   const $ = (s) => document.querySelector(s);
@@ -48,7 +71,7 @@
 
   async function api(path, body) {
     const headers = pairKey ? { Authorization: `Bearer ${pairKey}` } : {};
-    const res = await fetch(`/api/${path}`, body
+    const res = await fetch(API + path, body
       ? { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
       : { headers });
     const data = await res.json();
@@ -183,6 +206,8 @@
   }
 
   window.addEventListener('hashchange', () => {
+    // A new code scanned into an already open tab only changes the hash.
+    if (location.hash.startsWith('#pair=')) return location.reload();
     if (dlg.open) dlg.close();
     profileTab = 'entries';
     render();
@@ -366,7 +391,7 @@
     let body;
     if (phone.state === 'ready') {
       body = [drawQr(phone.link, 4),
-        note('Scan with your phone camera and keep it open in the browser. Anyone with this code can see the ledger and send messages, so do not share it.'),
+        note('Scan with your phone camera. Anyone with this code can see the ledger and send messages, so do not share it.'),
         btn('Turn off phone access', () => call('stop'), 'danger')];
     } else if (phone.state === 'starting') {
       body = [note('Creating a secure link…')];
@@ -425,6 +450,13 @@
         note(`After you scan, receipts and payment reminders are sent automatically, without asking. Customers due for a reminder now: ${L.autoDue(state.customers, state.shop).length}.`),
         btn('Connect WhatsApp and automate', connect, 'wa'),
       ];
+    }
+    if (pcHost && !wa.available) {
+      body.push(btn('Forget this computer', () => {
+        localStorage.removeItem(PAIR_KEY);
+        localStorage.removeItem(PC_KEY);
+        location.reload();
+      }, 'alt'));
     }
     $('#waBox').replaceChildren(...body.filter(Boolean));
   }
@@ -818,7 +850,7 @@
   if (storageBlocked) toast('Saved data could not be read. Restore a backup in Settings.');
   if (SERVED) {
     // Install instructions are for the hosted app; a tunnel link changes too often to install.
-    $('#phoneBox').hidden = true;
+    if (!pcHost) $('#phoneBox').hidden = true;
     pollWhatsApp();
     sync();
     setInterval(pollWhatsApp, 3000);

@@ -2,6 +2,7 @@
   "name": "udhaar-saathi",
   "version": "1.0.0",
   "private": true,
+  "homepage": "https://udhaar-saathi-topaz.vercel.app",
   "scripts": {
     "start": "node server.js --open",
     "test": "node --test"
